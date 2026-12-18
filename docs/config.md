@@ -254,6 +254,29 @@ cancelled attempts) so reloads, reconnects and multiple tabs do not start anothe
 requests have no tools or hooks, do not edit the main context, do not retry, and are cancelled after 15 seconds.
 A model may return nothing when no natural follow-up is implied; suggestions are never a promise of a next task.
 
+### Transcript maintenance
+
+The default prompt uses **balanced** for `gpt-6.3-astra` and other models, and **active** for `gpt-6.2-sol`.
+Balanced asks the model to remove or summarize obsolete material and preserve useful history. Active also asks it
+to review the transcript after finishing a task, changing topics or processing large tool outputs. Both leave edits
+to the model. Neither enables automatic compaction, adds token thresholds or schedules extra calls.
+
+To replace the built-in mapping, set `transcript_maintenance` in `~/.freehand/config.json` for new sessions or in
+an individual session's `config.json` before resuming it. For example, the following reproduces the defaults:
+
+```json
+{
+  "transcript_maintenance": {
+    "default": "balanced",
+    "model_overrides": {"gpt-6.3-astra": "balanced", "gpt-6.2-sol": "active"}
+  }
+}
+```
+
+The exact model name wins, then its base name without a recognized gateway prefix, then `default` (balanced if
+omitted). Switching models changes the instructions on the next request without rewriting the session template.
+Active only extends prompts that reference `{transcript_path}`.
+
 ### Optional context compaction
 
 Context remains model-managed by default: Freehand does not summarize or remove history on a schedule. The one

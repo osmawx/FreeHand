@@ -193,6 +193,25 @@ def base_model(model: Any) -> str:
             return low[i:]
     return max((k for k in PRICING if low.endswith("-" + k)), key=len, default=slug)
 
+
+ACTIVE_MAINTENANCE = (
+    "\nAfter completing a task, switching topics, or processing large tool outputs, review your transcript for "
+    "obsolete material. Actively remove or summarize tool outputs, intermediate results, and exploration steps "
+    "that are no longer needed. Do not wait until the context window is nearly full.\n"
+)
+
+
+def validate_maintenance(value: Any) -> None:
+    if not isinstance(value, dict) or set(value) - {"default", "model_overrides"}:
+        raise ValueError("transcript_maintenance must be an object with only default and model_overrides")
+    overrides = value.get("model_overrides", {})
+    if not isinstance(overrides, dict):
+        raise ValueError("transcript_maintenance.model_overrides must be an object")
+    for profile in (value.get("default", "balanced"), *overrides.values()):
+        if profile not in ("balanced", "active"):
+            raise ValueError("transcript_maintenance profiles must be balanced or active")
+
+
 DEFAULT_CONFIG: dict[str, Any] = {
     "model": "gpt-6-astra",
     "api_base": "https://api.openai.com/v1",
@@ -208,6 +227,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "max_output_tokens": None,
     "parallel_tool_calls": True,
     "keep_reasoning_items": True,
+    "transcript_maintenance": {"default": "balanced", "model_overrides": {"gpt-6.2-sol": "active"}},
     "compaction": dict(_compaction.DEFAULTS),
     "workdir": "/app",
     "bash_timeout_s": 120,
@@ -722,7 +742,8 @@ class Agent:
         for d in (self.log_dir, self.state_dir, self.out_dir):
             d.mkdir(parents=True, exist_ok=True)
         self.cfg: dict[str, Any] = dict(DEFAULT_CONFIG)
-        self.prompt: str = ""
+        self._prompt = ""
+        self._editable_context = False
         self.items: list[dict[str, Any]] = []
         self.transcript_sha: str = ""
         self.saved_len: int = 0             # number of items in the transcript.json we last wrote
@@ -915,6 +936,8 @@ class Agent:
             if not isinstance(data, dict):
                 raise ValueError("config.json must be a JSON object")
             _compaction.validate(data.get("compaction"))
+            if "transcript_maintenance" in data:
+                validate_maintenance(data["transcript_maintenance"])
             if "progress_updates" in data and type(data["progress_updates"]) is not bool:
                 raise ValueError("progress_updates must be true or false")
         except Exception as exc:  # noqa: BLE001
@@ -936,10 +959,22 @@ class Agent:
             p.write_bytes(raw)
         # The prompt names the transcript by its real path, wherever this session lives, and an image in the words of
         # the API whose format transcript.json is in.
-        self.prompt = (raw.decode("utf-8").replace("{transcript_path}", str(self.h / "transcript.json"))
-                       .replace("{image_part}", self.provider.image_part))
+        self._editable_context = b"{transcript_path}" in raw
+        self._prompt = (raw.decode("utf-8").replace("{transcript_path}", str(self.h / "transcript.json"))
+                        .replace("{image_part}", self.provider.image_part))
         if self.cfg.get("progress_updates") is True:
-            self.prompt += _progress.PROMPT
+            self._prompt += _progress.PROMPT
+
+    @property
+    def prompt(self) -> str:
+        # A same-provider model switch does not reload the session template. Skip title and other non-agent prompts.
+        if not self._editable_context:
+            return self._prompt
+        settings = self.cfg["transcript_maintenance"]
+        overrides = settings.get("model_overrides", {})
+        model = self.cfg["model"]
+        profile = overrides.get(model, overrides.get(base_model(model), settings.get("default", "balanced")))
+        return self._prompt + ACTIVE_MAINTENANCE if profile == "active" else self._prompt
 
     def switch_api(self, model: str, provider: str, **settings: Any) -> None:
         """Interactive, between turns: move the session to another API (a /model pick of a model that another API
