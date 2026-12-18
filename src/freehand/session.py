@@ -23,7 +23,7 @@ except ImportError:
 
 from freehand import modelmetadata
 from freehand.runtime import auth, imagefiles, providers
-from freehand.runtime.agent import DEFAULT_CONFIG, base_model
+from freehand.runtime.agent import DEFAULT_CONFIG, base_model, validate_maintenance
 
 PROMPT = Path(__file__).resolve().parent / "prompt.md"
 DEFAULT_MODEL = "gpt-6.1-sol"
@@ -46,7 +46,7 @@ INTERACTIVE_NOTE = ("\nThis is an interactive session with a person. A reply wit
 USER_SETTINGS = ("model", "reasoning_effort", "api_base", "auth", "api_key_env", "bash_timeout_s", "request_extra",
                  "shell_environment_policy", "retry_budget_s", "request_max_retries", "stream_max_retries",
                  "unbounded_connection_retries", "stream_idle_timeout_ms", "compaction", "progress_updates",
-                 "next_question", "send_reasoning", "image_max_bytes",
+                 "transcript_maintenance", "next_question", "send_reasoning", "image_max_bytes",
                  "context_window", "max_output_tokens", "model_options", "service_tier",
                  "cache_keepalive_s", "cache_keepalive_max")
 RETRY_BUDGET_S = None
@@ -180,6 +180,8 @@ def read_settings() -> dict[str, Any]:
     from freehand.runtime.compaction import validate
     try:
         validate(data.get("compaction"))
+        if "transcript_maintenance" in data:
+            validate_maintenance(data["transcript_maintenance"])
     except ValueError as exc:
         raise SettingsError(f"{path}: {exc}") from None
     return data
