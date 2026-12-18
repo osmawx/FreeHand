@@ -449,6 +449,8 @@ class Controller:
             output, ok, status = str(data["result"]), True, ""
             if data["name"] == "bash":
                 output, ok, status = ui.bash_parts(output)
+            elif data["name"] == "context_compact":
+                ok = ui.compact_ok(output)
             self.emit({"type": "tool_end", "name": data["name"], "output": clip(output), "ok": ok, "status": status})
         elif kind == "compaction_start":
             self.emit({"type": kind})

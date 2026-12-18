@@ -131,9 +131,9 @@ def test_prompt_names_the_real_transcript_path(tmp_path):
     assert "You are responsible for maintaining your editable transcript." in sent
     assert (f"To view an image, add it as an input_image part to "
             f"{h / 'transcript.json'}; you will see it on the next turn.") in sent
-    assert "Tool: bash." in sent and "finish" not in sent
+    assert "Tools: bash, context_compact." in sent and "finish" not in sent
     assert "When the task is done, reply without calling a tool" in sent
-    assert [t["name"] for t in srv.requests[0]["tools"]] == ["bash"]
+    assert [t["name"] for t in srv.requests[0]["tools"]] == ["bash", "context_compact"]
     assert "setsid" not in json.dumps(srv.requests[0]["tools"])     # not on macOS; nohup is everywhere
 
 

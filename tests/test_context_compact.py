@@ -1,0 +1,71 @@
+"""Only explicitly selected, recoverable shell results can be compacted."""
+import json
+
+import pytest
+
+from fake_providers import FakeAnthropic, FakeChat, text, tool_use
+from fakes import FakeResponses, call, say, transcript
+from test_progress_updates import agent
+
+
+@pytest.mark.parametrize('provider', ['openai-responses', 'openai-chat', 'anthropic'])
+def test_compact_across_messages_preserves_requirements_and_tool_pairs(tmp_path, provider):
+    bash = {'command': 'seq 1000 1800'}
+    compact = {'items': ['t001_c1'], 'summary': 'Counted 801 records.'}
+    output = '1000\n1001\n1002'
+    script = {
+        'openai-responses': [[call('bash', 1, **bash)], [say('ok')], [call('context_compact', 2, **compact)],
+                             [say('done')]],
+        'openai-chat': [{'tool_calls': [('bash', bash)]}, {'content': 'ok'},
+                        {'tool_calls': [('context_compact', compact)]}, {'content': 'done'}],
+        'anthropic': [[tool_use('bash', 1, **bash)], [text('ok')], [tool_use('context_compact', 2, **compact)],
+                      [text('done')]],
+    }[provider]
+    srv = {'openai-responses': FakeResponses, 'openai-chat': FakeChat, 'anthropic': FakeAnthropic}[provider](script)
+    try:
+        a = agent(tmp_path, srv, provider)
+        assert a.submit('Retain depot K2') == ('replied', 'ok')
+        assert '[output t001_c1]' in str(transcript(a.h))
+        assert a.submit('next task') == ('replied', 'done')
+        assert a.meta['transcript_edits'] == 1 and not a.edited_pending
+        assert not a.provider.open_calls(a.items)
+        saved = (a.out_dir / 't001_c1.txt')
+        assert output in saved.read_text()
+        assert output not in json.dumps(srv.requests[-1]).replace('\\n', '\n')
+        for token in ['Counted 801 records.', str(saved), 'Retain depot K2', 'next task', '[exit 0']:
+            assert token in str(transcript(a.h))
+    finally:
+        srv.close()
+
+
+def test_compact_bulk_rejects_invalid_selections_atomically(tmp_path):
+    srv = FakeResponses([[call('bash', 1, command='seq 800'), call('bash', 2, command='seq 900')], [say('done')]])
+    try:
+        a = agent(tmp_path, srv)
+        assert a.submit('user note [output t001_c1]') == ('replied', 'done')
+        before = transcript(a.h)
+        ids = ['t001_c1', 't001_c2']
+        for invalid in [[], 't001_c1', [1], ['../x'], ids[:1] * 2, ['t001_c1', 't002_c1']]:
+            assert 'nothing changed' in a.tool_context_compact({'items': invalid, 'summary': 'counted'})
+        assert 'nothing changed' in a.tool_context_compact({'items': ids, 'summary': ' '})
+        raw = a.out_dir / 't001_c2.txt'
+        raw.rename(raw.with_suffix('.bak'))
+        assert 'nothing changed' in a.tool_context_compact({'items': ids, 'summary': 'counted'})
+        assert before == transcript(a.h)
+        raw.with_suffix('.bak').rename(raw)
+        assert 'nothing changed' not in a.tool_context_compact({'items': ids, 'summary': 'counted'})
+        assert a.meta['transcript_edits'] == 1
+        assert 'user note [output t001_c1]' in str(a.items)
+        assert all(str(a.out_dir / (i + '.txt')) in str(a.items) for i in ids)
+        assert 'nothing changed' in a.tool_context_compact({'items': ids, 'summary': 'again'})
+    finally:
+        srv.close()
+
+
+def test_shell_output_id_is_model_only():
+    from freehand import ui
+
+    assert ui.bash_parts("hello\n[output t004_c2]\n[exit 0, 0.2s]") == ("hello", True, "0.2s")
+    assert ui.bash_parts("[output t004_c2]\n[exit 1, 0.2s]") == ("", False, "exit 1 · 0.2s")
+    assert ui.compact_ok("Compacted 2 bash result(s).")
+    assert not ui.compact_ok("Unknown or already compacted output ID; nothing changed.")
