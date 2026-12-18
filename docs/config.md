@@ -277,6 +277,14 @@ The exact model name wins, then its base name without a recognized gateway prefi
 omitted). Switching models changes the instructions on the next request without rewriting the session template.
 Active only extends prompts that reference `{transcript_path}`.
 
+### Selective bash summaries
+
+With either profile, the model can call `context_compact` with `items` (one or more `[output ...]` IDs, e.g.
+`["t001_c1", "t002_c1"]`) and a nonempty `summary`. Only saved bash results are replaced. The earliest selected
+result carries the shared summary. Each keeps its exit status and the path to the original file under `log/outputs/`.
+Duplicate, missing or already compacted IDs reject the whole selection. This does not invoke a second model or
+trigger automatic compaction. Direct edits to `transcript.json` remain available.
+
 ### Optional context compaction
 
 Context remains model-managed by default: Freehand does not summarize or remove history on a schedule. The one

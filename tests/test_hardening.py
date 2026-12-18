@@ -95,7 +95,7 @@ def test_pre_and_post_bash_hooks_block_and_record(tmp_path):
         srv.close()
     outs = [i["output"] for i in transcript(h) if i.get("type") == "function_call_output"]
     assert "blocked by hook: blocked by policy" in outs[0]
-    assert outs[1].startswith("allowed\n[exit 0")
+    assert outs[1].startswith("allowed\n[output t002_c1]\n[exit 0")
     records = [json.loads(line) for line in log_file.read_text().splitlines()]
     assert any(r["event"] == "post_bash" and r["command"] == "echo allowed" for r in records)
 

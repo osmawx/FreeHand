@@ -456,11 +456,17 @@ def paste_lines(data: str) -> int:
 STOPPED = "[stopped]"     # the result of a command the person stopped with Esc, which never sent one
 
 
+def compact_ok(result: str) -> bool:
+    return result.startswith("Compacted ")
+
+
 def bash_parts(result: str) -> tuple[str, bool, str]:
     """A bash result as (output, succeeded, status such as "2.0s" or "exit 1 · 2.0s")."""
     body, _, tail = result.rpartition("\n")
     if not tail.startswith("["):
         body, tail = result, ""
+    if tail.startswith(("[exit ", "[killed ")):
+        body = re.sub(r"(?:^|\n)\[output t[0-9]+_c[0-9]+\]\Z", "", body)
     ok = tail.startswith("[exit 0")
     parts = tail.strip("[]").split(", ") if tail else ["not run"]
     return body, ok, " · ".join(parts[1:] if ok else parts)
@@ -1067,7 +1073,8 @@ class Renderer:
             self.output_lines(body, "" if self.live or ok else status)
             self.last_output = (head, result)
         else:
-            self.result(name, args, False, result.splitlines()[:3])
+            ok = name == "context_compact" and compact_ok(result)
+            self.result(name, args, ok, result.splitlines()[:3])
 
     def end_group(self) -> None:
         """The run of commands is over: it becomes its summary line (printed now where it could not be drawn live)."""

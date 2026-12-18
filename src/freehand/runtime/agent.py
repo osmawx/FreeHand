@@ -300,7 +300,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
 }
 
 def tool_specs(user: str = "root") -> list[dict[str, Any]]:
-    """The one tool, bash. Its description names the account commands run as (root in most task containers)."""
+    """The bash description names the account commands run as (root in most task containers)."""
     specs = _tool_specs(user)
     params = specs[0]["parameters"]
     params["properties"]["description"] = {
@@ -321,6 +321,16 @@ def tool_specs(user: str = "root") -> list[dict[str, Any]]:
         ),
     }
     params["required"].append("description")
+    specs.append({
+        "type": "function", "name": "context_compact",
+        "description": ("Summarize selected past bash results without changing messages or files. "
+                        "Pass output IDs such as t001_c1, not transcript indexes. Full logs remain readable."),
+        "parameters": {
+            "type": "object",
+            "properties": {"items": {"type": "array", "items": {"type": "string"}}, "summary": {"type": "string"}},
+            "required": ["items", "summary"], "additionalProperties": False,
+        },
+    })
     return specs
 
 
@@ -1565,6 +1575,48 @@ class Agent:
     def out_path(self, k: int) -> Path:
         return self.out_dir / f"t{self.meta['turn']:03d}_c{k}.txt"
 
+    def tool_context_compact(self, args: dict[str, Any]) -> str:
+        ids, summary = args.get("items"), args.get("summary")
+        if (not isinstance(ids, list) or not ids or not all(isinstance(i, str) for i in ids)
+                or len(set(ids)) != len(ids) or not isinstance(summary, str) or not summary.strip()):
+            return "Expected distinct bash output IDs and a nonempty summary; nothing changed."
+        # Edit the saved prefix, not the in-flight tool calls. The normal edit loader preserves the tail and rollback.
+        path = self.h / "transcript.json"
+        raw = path.read_bytes()
+        if sha(raw) != self.transcript_sha:
+            return "Transcript changed; retry after reviewing it. Nothing changed."
+        data = json.loads(raw)
+        targets = {}
+        for item in data["items"]:
+            if item.get("type") == "function_call_output":
+                results = [(item, "output")]
+            elif item.get("role") == "tool":
+                results = [(item, "content")]
+            elif item.get("role") == "user" and isinstance(item.get("content"), list):
+                results = [(b, "content") for b in item["content"] if isinstance(b, dict)
+                           and b.get("type") == "tool_result"]
+            else:
+                continue
+            for result, key in results:
+                text = result.get(key)
+                if not isinstance(text, str):
+                    continue
+                match = re.search(r"(?:^|\n)\[output (t[0-9]+_c[0-9]+)\]\n(\[(?:exit|killed) [^\n]+\])\Z", text)
+                if not match or match[1] not in ids:
+                    continue
+                name = match[1]
+                source = self.out_dir / (name + ".txt")
+                if name in targets or not source.is_file():
+                    return f"Ambiguous or missing log for {name}; nothing changed."
+                targets[name] = (result, key, f"[full output: {source}]\n{match[2]}")
+        if len(targets) != len(ids):
+            return "Unknown or already compacted output ID; nothing changed."
+        for i, (result, key, reference) in enumerate(targets.values()):
+            result[key] = (summary.strip() + "\n" if i == 0 else "") + reference
+        write_json(path, data)
+        self.load_transcript_if_edited(when="context_compact")
+        return f"Compacted {len(ids)} bash result(s)."
+
     def tool_bash(self, args: dict[str, Any], k: int) -> str:
         gate = self.tools_gate
         while gate is not None and not gate.wait(0.2):   # no command before the snapshot it could be undone to
@@ -1645,7 +1697,7 @@ class Agent:
         self.journal("tool_result", tool="bash", exit_code=rc, killed=killed, duration_s=round(dur, 1), chars=len(text), output=str(outfile))
         shown = truncate_middle(text, int(self.cfg.get("tool_output_max_chars") or 40000), str(outfile))
         tail = f"[killed after {timeout}s timeout]" if killed else f"[exit {rc}, {dur:.1f}s]"
-        return (shown.rstrip("\n") + "\n" if shown.strip() else "") + tail
+        return (shown.rstrip("\n") + "\n" if shown.strip() else "") + f"[output {outfile.stem}]\n{tail}"
 
     def _wait_command(self, p: subprocess.Popen, timeout: int) -> int:
         deadline = time.monotonic() + timeout
@@ -2005,6 +2057,8 @@ class Agent:
                     try:
                         if name == "bash":
                             result = self.tool_bash(args, k)
+                        elif name == "context_compact":
+                            result = self.tool_context_compact(args)
                         else:
                             result = f"unknown tool {name}"
                     except Cancelled:
