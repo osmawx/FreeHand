@@ -128,12 +128,62 @@ def test_prompt_names_the_real_transcript_path(tmp_path):
     sent = srv.requests[0]["instructions"]
     assert "{transcript_path}" not in sent and "{image_part}" not in sent
     assert f"Your editable context is stored in {h / 'transcript.json'}." in sent
-    assert (f"so you can stay more focused and do better work. To view an image, add it as an input_image part to "
+    assert "You are responsible for maintaining your editable transcript." in sent
+    assert (f"To view an image, add it as an input_image part to "
             f"{h / 'transcript.json'}; you will see it on the next turn.") in sent
     assert "Tool: bash." in sent and "finish" not in sent
     assert "When the task is done, reply without calling a tool" in sent
     assert [t["name"] for t in srv.requests[0]["tools"]] == ["bash"]
     assert "setsid" not in json.dumps(srv.requests[0]["tools"])     # not on macOS; nohup is everywhere
+
+
+def test_transcript_profile_tracks_current_model_without_rewriting_prompt(tmp_path):
+    srv = FakeResponses([[say("ok")] for _ in range(3)])
+    try:
+        h = make_session(tmp_path, srv.url, model="gpt-6.3-astra")
+        original = (h / "prompt.md").read_bytes()
+        a = load_runtime(h).Agent(h)
+        a.start()
+        for model in ("gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.3-astra"):
+            a.cfg["model"] = model
+            assert a.submit("check it") == ("replied", "ok")
+        assert not a.cfg["compaction"]["enabled"]
+        assert (h / "prompt.md").read_bytes() == original
+    finally:
+        srv.close()
+    first, active, last = [r["instructions"] for r in srv.requests]
+    assert first == last == expected_prompt(h)
+    assert "Preserve user requirements, decisions, unresolved questions" in active
+    assert "After completing a task, switching topics, or processing large tool outputs" in active
+    assert "Do not wait until the context window is nearly full." in active
+
+
+def test_transcript_profiles_inherit_settings_and_leave_special_prompts_alone(tmp_path):
+    from freehand import session
+    from freehand.runtime.agent import Agent
+
+    profiles = {"default": "active", "model_overrides": {"gpt-6.2-sol": "balanced"}}
+    session.save_setting("transcript_maintenance", profiles)
+    h = session.create(tmp_path, interactive=False, overrides={"model": "gw-gpt-6.2-sol"})
+    a = Agent(h)
+    a.start()
+    assert a.cfg["transcript_maintenance"] == profiles
+    assert a.prompt == expected_prompt(h)
+    a.cfg["model"] = "other"
+    assert "review your transcript for obsolete material" in a.prompt
+    (h / "prompt.md").write_text(session.TITLE_PROMPT)
+    a.load_prompt()
+    assert a.prompt == session.TITLE_PROMPT
+
+
+@pytest.mark.parametrize("value", ["active", {"default": "strict"}, {"model_overrides": []},
+                                   {"model_overrides": {"other": "invalid"}}, {"threshold": 1}])
+def test_invalid_transcript_profile_is_rejected(value):
+    from freehand import session
+
+    session.write_settings({"transcript_maintenance": value})
+    with pytest.raises(session.SettingsError, match="transcript_maintenance"):
+        session.read_settings()
 
 
 def test_gateway_model_names_get_the_builtin_price(tmp_path):
