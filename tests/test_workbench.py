@@ -361,6 +361,18 @@ def test_active_terminal_keeps_its_session_and_workspace(client, tmp_path):
     assert client.request(f"/api/sessions/{sid}/delete", {})[0] == 200
 
 
+def test_soft_time_budget_setting_is_optional_and_inherited(client):
+    key = "soft_time_budget_s"
+    assert session.new_config(client.hub.cwd, interactive=True).get(key) is None
+    assert post(client, "advanced", values={key: 900})[0] == 200
+    for interactive in (True, False):
+        assert session.new_config(client.hub.cwd, interactive=interactive)[key] == 900
+    for invalid in (0, -1, True, "60", 1.5):
+        assert post(client, "advanced", values={key: invalid})[0] == 400
+    assert post(client, "advanced", values={key: None})[0] == 200
+    assert session.new_config(client.hub.cwd, interactive=True).get(key) is None
+
+
 def test_compaction_settings_defaults_validation_and_current_session(client):
     sid = create(client)
     config = {"enabled": True, "threshold_tokens": 100000, "reserve_tokens": 16384, "keep_recent_tokens": 20000,

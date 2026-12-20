@@ -101,6 +101,50 @@ def test_turn_budget_includes_the_current_reply_and_resets(tmp_path, limit, stat
             assert not notes
 
 
+@pytest.mark.parametrize("target,limit,visible", [(60, None, True), (60, 3, True), (None, None, True), (60, 3, False)])
+def test_soft_time_budget_is_advisory_and_per_task(tmp_path, target, limit, visible):
+    from types import SimpleNamespace
+
+    srv = FakeResponses([[call("bash", 1, command="echo first > result")],
+                         [call("bash", 2, command="echo verified >> result")], [say("ok")], [say("next")]])
+    try:
+        h = make_session(tmp_path, srv.url, soft_time_budget_s=target, max_turns=limit, status_line=visible)
+        mod = load_runtime(h)
+        clock = 0
+        mod.time = SimpleNamespace(**vars(mod.time))
+        mod.time.monotonic = lambda: clock
+        agent = mod.Agent(h)
+        agent.start()
+
+        def advance(*_):
+            nonlocal clock
+            clock += 75
+
+        agent.post_bash_hook = advance
+        assert agent.submit("verify") == ("replied", "ok")
+        clock += 3600
+        assert agent.submit("again") == ("replied", "next")
+    finally:
+        srv.close()
+    assert (tmp_path / "work" / "result").read_text().splitlines() == ["first", "verified"]
+    notes = [developer_texts(req["input"]) for req in srv.requests]
+    timers = [t for t in developer_texts(transcript(h)) if "task elapsed:" in t]
+    if visible:
+        assert len(timers) == 4
+        for line, elapsed in zip(timers, [75, 150, 150, 0]):
+            assert f"task elapsed: {elapsed}s" in line
+    else:
+        assert not timers
+    if visible and target:
+        budgets = [[t for t in texts if "soft time target:" in t][-1] for texts in notes]
+        for line, delta in zip(budgets, ["60s left", "15s over", "90s over", "60s left"]):
+            assert f"soft time target: 60s ({delta})" in line
+        assert ("Reply without tools" in budgets[2]) == bool(limit)
+        assert "Reply without tools" not in budgets[1]
+    else:
+        assert not any("soft time target:" in t for texts in notes for t in texts)
+
+
 def test_max_turns_limits_each_headless_run_after_resume(tmp_path):
     srv = FakeResponses([[call("bash", k, command="true")] for k in range(1, 5)] + [[say("done")]])
     try:
