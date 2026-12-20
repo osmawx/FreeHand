@@ -69,3 +69,26 @@ def test_shell_output_id_is_model_only():
     assert ui.bash_parts("[output t004_c2]\n[exit 1, 0.2s]") == ("", False, "exit 1 · 0.2s")
     assert ui.compact_ok("Compacted 2 bash result(s).")
     assert not ui.compact_ok("Unknown or already compacted output ID; nothing changed.")
+
+
+def test_responses_request_after_compact_changes_only_selected_output(tmp_path):
+    compact = call('context_compact', 3, items=['t001_c1'], summary='counted')
+    srv = FakeResponses([[call('bash', 1, command='seq 100'), call('bash', 2, command='echo preserved')],
+                         [compact], [say('done')]])
+    try:
+        a = agent(tmp_path, srv)
+        assert a.submit('keep task') == ('replied', 'done')
+        before, after = srv.requests[1:]
+        assert {k: v for k, v in before.items() if k != 'input'} == {k: v for k, v in after.items() if k != 'input'}
+        old, new = before['input'], after['input']
+        changed, = [i for i, item in enumerate(old) if item != new[i]]
+        assert old[changed]['call_id'] == 'call_bash_1'
+        assert new[changed] == {**old[changed], 'output': new[changed]['output']}
+        assert new[changed]['output'].startswith('counted\n[full output: ')
+        assert all('id' not in i for i in new)
+        assert all(i.get('encrypted_content') for i in new if i['type'] == 'reasoning')
+        calls = [i['call_id'] for i in new if i['type'] == 'function_call']
+        assert calls == ['call_bash_1', 'call_bash_2', 'call_context_compact_3']
+        assert calls == [i['call_id'] for i in new if i['type'] == 'function_call_output']
+    finally:
+        srv.close()

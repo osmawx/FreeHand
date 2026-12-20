@@ -315,3 +315,66 @@ def test_a_transient_image_service_failure_keeps_the_normal_stream_retry_budget(
     assert agent.call_model()["output"] == []
     assert len(sends) == 2 and waits == [.2]
     assert len([data for kind, data in events if kind == "retry"]) == 1
+
+
+@pytest.mark.parametrize('status', [200, 400])
+def test_rejected_prompt_diagnostics_do_not_copy_provider_text(runner, status):
+    mod, a, waits, _, sends, script = runner
+    body = json.dumps({'error': {'type': 'invalid_prompt', 'param': 'input[7].call_id',
+                                 'message': 'No tool call found for function call output PRIVATE_ECHO',
+                                 'extra': 'PRIVATE_ECHO'}})
+
+    def reject(agent):
+        agent.sending({'input': [{'type': 'function_call', 'call_id': 'private-id'},
+                                 {'type': 'function_call_output', 'call_id': 'private-id', 'output': 'private-data'},
+                                 {'type': 'reasoning', 'encrypted_content': 'private-block'}]}, 'input')
+        return mod.StreamFailure(None, body) if status == 200 else mod._providers.HTTPStatusError(status, body)
+
+    script([reject])
+    a.edited_pending = True
+    outcome, summary = a.run_turn()
+    a.finish(outcome, summary)
+    assert outcome == 'error' and len(sends) == 1 and not waits
+    journal = (a.log_dir / 'journal.jsonl').read_text()
+    event, = (e for e in map(json.loads, journal.splitlines()) if e['kind'] == 'api_error')
+    assert event['status'] == status and event['code'] == 'invalid_prompt'
+    assert event['category'] == 'tool_pair' and event['param'] == 'input[7].call_id'
+    assert event['edit_pending'] and event['request'] == 1
+    assert event['input_items'] == 3 and event['reasoning_items'] == 1 and event['tool_pairs_valid']
+    assert 'private-' not in json.dumps(event)
+    assert 'PRIVATE_ECHO' not in journal + a.trace.requests.read_text() + summary
+
+
+@pytest.mark.parametrize('body', ['not JSON', '[]', '{"error":null}', '{"error":{"code":[1],"param":{}}}',
+                                  '{"error":{"code":"private_echo","message":"private_echo",'
+                                  '"param":"input[5].private_echo","diagnostic":"private_echo"}}'])
+def test_error_diagnostic_is_closed_to_unknown_values(runner, body):
+    mod, *_ = runner
+    assert mod.error_diagnostic(body) == {'code': 'unknown_error', 'category': 'unknown'}
+
+
+def test_failure_after_prefix_mismatch_reports_previous_removals(runner):
+    mod, a, _, _, _, script = runner
+    change = {'type': 'reasoning', 'action': 'removed', 'reason': 'prefix_mismatch'}
+    reply = {'output': [{'type': 'function_call', 'call_id': 'c1', 'name': 'context_compact', 'arguments': '{}'}],
+             'input_transformations': [change, {**change, 'action': 'kept'}]}
+    script([reply, mod.StreamFailure(None, '{"error":{"code":"invalid_prompt","diagnostic":"reasoning"}}')])
+    assert a.run_turn()[0] == 'error'
+    events = map(json.loads, (a.log_dir / 'journal.jsonl').read_text().splitlines())
+    event, = (e for e in events if e['kind'] == 'api_error')
+    assert event['previous_prefix_mismatches'] == 1 and event['category'] == 'reasoning'
+
+
+def test_responses_diagnostic_rejects_broken_pairs(runner):
+    mod, *_ = runner
+    call = {'type': 'function_call', 'call_id': 'a'}
+    result = {'type': 'function_call_output', 'call_id': 'a'}
+    for items in ([call], [result], [result, call], [call, result, result], [call, call, result],
+                  [call, {**result, 'call_id': []}]):
+        assert not mod.response_input_shape(items)['tool_pairs_valid']
+
+
+def test_diagnostic_keeps_only_known_string_error_codes(runner):
+    mod, *_ = runner
+    assert mod.error_diagnostic('{"error":"invalid_prompt"}')['code'] == 'invalid_prompt'
+    assert mod.error_diagnostic('{"error":"PRIVATE_ECHO"}')['code'] == 'unknown_error'

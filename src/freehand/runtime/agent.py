@@ -586,6 +586,65 @@ def truncate_middle(text: str, limit: int, full_path: str | None) -> str:
     return text[:head] + f"\n…[{removed} chars truncated{where}]…\n" + text[-tail:]
 
 
+# Provider messages can quote entire prompts. Emit only closed labels and known schema paths.
+_ERROR_CODES = NON_RETRYABLE_CODES | {
+    "validation_error", "invalid_encrypted_content", "rate_limit_exceeded", "rate_limit_error",
+    "server_error", "server_overloaded", "policy_capacity_unavailable",
+}
+_ERROR_HINTS = {
+    "tool_pair": r"no tool call|no tool output|call_id|function.call.output|tool.call.id",
+    "reasoning": r"encrypted.content|prefix.mismatch|reasoning item|thinking block",
+    "context_length": r"context (?:length|window)|prompt is too long|too many tokens",
+    "policy": r"content.policy|safety policy|safety system|policy violation",
+    "schema": r"invalid type|missing field|unknown field|invalid schema|invalid value",
+}
+
+
+def error_diagnostic(body: str, code: str | None = None) -> dict[str, str]:
+    try:
+        data = json.loads(body)
+    except (ValueError, TypeError, RecursionError):
+        data = {}
+    err = data.get("error", data) if isinstance(data, dict) else {}
+    if not isinstance(err, dict):
+        err = {"code": err}
+    code = code or err.get("code") or err.get("type")
+    message = err.get("message")
+    category = err.get("diagnostic")
+    if not isinstance(category, str) or category not in _ERROR_HINTS:
+        category = next((name for name, pattern in _ERROR_HINTS.items()
+                         if isinstance(message, str) and re.search(pattern, message[:4096], re.I)), "unknown")
+    result = {"code": code if isinstance(code, str) and code in _ERROR_CODES else "unknown_error", "category": category}
+    param = err.get("param")
+    if isinstance(param, str) and re.fullmatch(
+            r"(?:input|messages|tools|instructions|model|reasoning)(?:\[\d{1,6}\]|\.\d{1,6})?"
+            r"(?:\.(?:content|arguments|call_id|output|role|encrypted_content|name|type|effort))?", param, re.ASCII):
+        result["param"] = param
+    return result
+
+
+def response_input_shape(items: list[Any]) -> dict[str, Any]:
+    calls, answered = set(), set()
+    valid, reasoning = True, 0
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        kind, key = item.get("type"), item.get("call_id")
+        if kind == "reasoning":
+            reasoning += 1
+        elif kind in ("function_call", "function_call_output"):
+            if not isinstance(key, str) or not key:
+                valid = False
+            elif kind == "function_call":
+                valid = valid and key not in calls
+                calls.add(key)
+            else:
+                valid = valid and key in calls and key not in answered
+                answered.add(key)
+    return {"input_items": len(items), "reasoning_items": reasoning, "function_calls": len(calls),
+            "tool_pairs_valid": valid and calls == answered}
+
+
 class ModelError(Exception):
     """An API call that failed for good. *status* 0: no answer at all (the connection, not the service)."""
 
@@ -787,6 +846,7 @@ class Agent:
         self._inbox: list[tuple[str, list[dict[str, Any]]]] = []  # keep each message paired with its images
         self._inbox_lock = threading.Lock()
         self.trace = _trace.Trace(_trace.trace_dir(root))   # what each call sent and got back; out of the model's view
+        self._previous_prefix_mismatches = 0
         self._req: int | None = None                    # the request being sent in this attempt (trace number)
         self._summary = ""                              # the reasoning summary part being streamed
         self._compacting = False
@@ -1204,15 +1264,25 @@ class Agent:
     def _send_once(self, token: str | None, kind: str) -> dict[str, Any]:
         t1 = now()
         self._req, self._summary = None, ""
+        self._request_shape: dict[str, Any] = {}
         self._pending_summaries = []
         self._response_started = False
         self._last_transport = "http"
         try:
             out = self.provider.send(self._summary_request or self, token, kind)
         except BaseException as exc:
+            code = getattr(exc, "code", None)
+            error = str(getattr(exc, "body", None) or exc)
+            if isinstance(exc, (StreamFailure, _providers.HTTPStatusError)):
+                diagnostic = error_diagnostic(exc.body, code)
+                self.journal("api_error", request=self._req, status=getattr(exc, "status", 200),
+                             edit_pending=self.edited_pending,
+                             previous_prefix_mismatches=self._previous_prefix_mismatches,
+                             **diagnostic, **self._request_shape)
+                if diagnostic["code"] == "invalid_prompt":
+                    error = json.dumps(diagnostic)
             self._outcome(False, latency_s=round(now() - t1, 3), error_type=type(exc).__name__,
-                          status=getattr(exc, "status", None), code=getattr(exc, "code", None),
-                          error=str(getattr(exc, "body", None) or exc))
+                          status=getattr(exc, "status", None), code=code, error=error)
             raise
         out["_latency_s"] = now() - t1
         self._outcome(True, latency_s=round(out["_latency_s"], 3), status=out.get("status"),
@@ -1276,9 +1346,11 @@ class Agent:
 
     def failure_text(self, exc: ModelError) -> str:
         """A failed model call in words the person can act on: who answered, what it means, the service's own
-        message, and what to do; the raw body stays in the call trace."""
+        message, and what to do. A rejected prompt can be echoed in the message; do not persist that text."""
         from urllib.parse import urlparse
         host = urlparse(str(self.cfg.get("api_base") or "")).hostname or "the service"
+        if exc.code == "invalid_prompt":
+            return f"Request rejected by {host} (invalid_prompt). See api_error in the journal."
         detail = error_detail(exc.body) if exc.status else exc.body
         # a sentence ends with a full stop, unless it ends with a link, which the stop would break when clicked
         detail = detail if detail.endswith((".", "!", "?")) or re.search(r"https?://\S+$", detail) else detail + "."
@@ -1286,8 +1358,6 @@ class Agent:
         env = _providers.key_env(self.cfg, self.provider)
         retried = f", still after retrying for {exc.retried_s:.0f}s" if exc.retried_s else ""
         status = exc.status
-        if exc.code == "invalid_prompt":
-            return f"{host} rejected the prompt (invalid_prompt): {detail}"
         if status == 0:
             return f"No answer from {host}{retried}: {detail}"
         if status == 401 and self.provider.name == _providers.COPILOT:
@@ -1416,6 +1486,8 @@ class Agent:
         """Called by the provider with the request exactly as it is about to go out; `key` names its item list, and
         `cache_points` the items sent with a prompt-cache breakpoint on their last block (Claude)."""
         self._req = self.trace.request(body, key, self.meta["turn"], cache_points)
+        if key == "input" and isinstance(body.get(key), list):
+            self._request_shape = response_input_shape(body[key])
 
     def _outcome(self, ok: bool, **fields: Any) -> None:
         if self._req is not None:
@@ -2051,8 +2123,12 @@ class Agent:
                 self.notes.append(f"[harness] the model response was cut off: {json.dumps(resp.get('incomplete_details'))}")
             if reply:
                 self.journal("assistant", text=reply)
-            if resp.get("input_transformations"):        # Anthropic: thinking blocks the API dropped (e.g. after edits)
-                self.journal("input_transformations", entries=resp["input_transformations"])
+            changes = resp.get("input_transformations")
+            self._previous_prefix_mismatches = sum(
+                1 for entry in changes if isinstance(entry, dict) and entry.get("reason") == "prefix_mismatch"
+                and entry.get("action") == "removed") if isinstance(changes, list) else 0
+            if changes:
+                self.journal("input_transformations", entries=changes)
             for k, call in enumerate(calls, 1):
                 self._check_cancel()
                 name = call.get("name")
