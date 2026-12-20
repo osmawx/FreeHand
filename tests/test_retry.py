@@ -81,6 +81,21 @@ def test_stream_error_type_controls_retries_when_code_is_missing(runner, event, 
         assert waits == [.75] * 3 and sends == [sends[0]] * 4
 
 
+@pytest.mark.parametrize("status", [200, 400])
+def test_invalid_prompt_is_reported_without_resending_or_rewriting(runner, status):
+    mod, agent, waits, _, sends, script = runner
+    body = '{"error":{"code":"invalid_prompt","message":"Request rejected"}}'
+    failure = (mod.StreamFailure("invalid_prompt", body) if status == 200 else
+               mod._providers.HTTPStatusError(status, body))
+    script([failure] * 6)
+    agent.save_transcript()
+    agent.edited_pending = True
+    outcome, reason = agent.run_turn()
+    assert outcome == "error" and "invalid_prompt" in reason and "Request rejected" in reason
+    assert "could not be read" not in reason
+    assert len(sends) == 1 and not waits and agent.edited_pending
+
+
 def test_unrelated_stream_validation_keeps_its_retry_budget(runner):
     mod, agent, waits, events, sends, script = runner
     agent.edited_pending = True
