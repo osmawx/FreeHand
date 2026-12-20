@@ -56,6 +56,7 @@ class StreamFailure(Exception):
     """The stream reported a failure (`response.failed` or an `error` event) after the HTTP 200."""
 
     def __init__(self, code: str | None, body: str, retry_after: float | None = None):
+        code = code or _auth.error_code(body)
         super().__init__(f"{code or 'error'}: {body[:2000]}")
         self.code = code
         self.body = body

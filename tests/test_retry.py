@@ -62,6 +62,25 @@ def test_interrupted_stream_has_five_reconnections_and_preserves_input(runner, e
     assert all(e["layer"] == "stream" and e["max_retries"] == 5 for k, e in events if k == "retry")
 
 
+@pytest.mark.parametrize("event", ["response.failed", "error"])
+@pytest.mark.parametrize("kind", ["invalid_request_error", "server_error"])
+def test_stream_error_type_controls_retries_when_code_is_missing(runner, event, kind):
+    mod, agent, waits, _, sends, script = runner
+    payload = {"error": {"type": kind, "retry_after_ms": 750}}
+    data = {"type": event, **({"response": payload} if event == "response.failed" else payload)}
+    with pytest.raises(mod.StreamFailure) as failure:
+        mod._providers.read_stream([f"data: {json.dumps(data)}\n".encode(), b"\n"])
+    assert failure.value.code == kind
+    script([failure.value] * 3 + [{"output": []}])
+    if kind == "invalid_request_error":
+        with pytest.raises(mod.ModelError):
+            agent.call_model()
+        assert len(sends) == 1 and not waits
+    else:
+        assert agent.call_model()["output"] == []
+        assert waits == [.75] * 3 and sends == [sends[0]] * 4
+
+
 def test_unrelated_stream_validation_keeps_its_retry_budget(runner):
     mod, agent, waits, events, sends, script = runner
     agent.edited_pending = True
