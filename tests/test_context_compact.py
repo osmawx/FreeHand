@@ -92,3 +92,62 @@ def test_responses_request_after_compact_changes_only_selected_output(tmp_path):
         assert calls == [i['call_id'] for i in new if i['type'] == 'function_call_output']
     finally:
         srv.close()
+
+
+@pytest.mark.parametrize('stream', [False, True])
+def test_only_confirmed_prefix_mismatches_stay_off_wire_after_resume(tmp_path, stream):
+    compact = call('context_compact', 2, items=['t001_c1'], summary='counted')
+    srv = FakeResponses([[call('bash', 1, command='seq 100')], [compact],
+                         [call('bash', 3, command='true')], [say('done')], [say('resumed')]])
+    try:
+        a = agent(tmp_path, srv, stream=stream)
+        send = a.provider.send
+        removed = {'type': 'reasoning', 'action': 'removed', 'reason': 'prefix_mismatch', 'id': 'rs1'}
+
+        def transform(*args):
+            response = send(*args)
+            if len(srv.requests) == 3:
+                other = {**removed, 'id': 'rs0'}
+                response['input_transformations'] = [
+                    removed, removed, {**other, 'action': 'kept'}, {**other, 'type': 'message'},
+                    {**other, 'reason': 'other'}, {**removed, 'id': 'rs2'}, {**removed, 'id': []}, None,
+                ]
+            return response
+
+        a.provider.send = transform
+        assert a.submit('count') == ('replied', 'done')
+        assert a.meta['transcript_edits'] == 1
+        assert [i['id'] for i in a.items if i.get('type') == 'reasoning'] == ['rs0', 'rs1', 'rs2', 'rs3']
+        resumed = type(a)(a.h)
+        assert resumed.start()
+        resumed.credentials = a.credentials
+        assert resumed.submit('next') == ('replied', 'resumed')
+        for request, expected in zip(srv.requests[2:], [['enc0', 'enc1'], ['enc0', 'enc2'], ['enc0', 'enc2', 'enc3']]):
+            items = request['input']
+            assert [i['encrypted_content'] for i in items if i['type'] == 'reasoning'] == expected
+            assert all('id' not in i for i in items)
+            assert not a.provider.open_calls(items)
+        assert 'counted' in str(srv.requests[-1])
+        assert 'enc1' not in json.dumps(resumed.meta)
+    finally:
+        srv.close()
+
+
+def test_rejected_reasoning_is_scoped_to_unambiguous_id_and_content():
+    from types import SimpleNamespace
+
+    from freehand.runtime.providers import Responses
+
+    def reasoning(key, data):
+        return {'type': 'reasoning', 'id': key, 'encrypted_content': data}
+
+    def removed(key):
+        return {'type': 'reasoning', 'id': key, 'action': 'removed', 'reason': 'prefix_mismatch'}
+
+    items = [reasoning('a', 'one'), reasoning('b', 'two'), reasoning('c', 'three'), reasoning('c', 'four')]
+    a = SimpleNamespace(items=items, meta={})
+    Responses.remember_rejections(a, [removed('a'), removed('c'), removed('future')])
+    Responses.remember_rejections(a, [removed('b')])
+    later = [reasoning('a', 'replacement'), reasoning('future', 'five'), reasoning('different', 'one')]
+    assert Responses.sendable(items + later, a.meta['rejected_reasoning']) == items[2:] + later
+    assert Responses.sendable(items) == items

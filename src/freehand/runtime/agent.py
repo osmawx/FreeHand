@@ -1537,6 +1537,9 @@ class Agent:
             self.journal("cache_keepalive", ok=True, hit=hit, input_tokens=inp, cached_tokens=cached,
                          cache_write_tokens=written, output_tokens=out, cost_usd=round(cost, 6) if has_cost else None)
             return
+        changes = resp.get("input_transformations")
+        if isinstance(changes, list) and changes and isinstance(self.provider, _providers.Responses):
+            self.provider.remember_rejections(self._summary_request or self, changes)
         m["model_calls"] += 1
         context = resp.get("_provider_context_tokens") if self.cfg.get("provider") == _providers.COPILOT else None
         m["last_context_tokens"] = context if type(context) is int and context > 0 else inp

@@ -299,16 +299,44 @@ class Responses:
     UNSENT_ID = ("message", "reasoning", "function_call")
 
     @staticmethod
-    def sendable(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """What of the transcript can go out. With store=false a reasoning item verifies only by its encrypted content,
-        so one without it (cut off, or written by hand) would fail every later request; it stays in the transcript."""
-        return [it for it in items if not (isinstance(it, dict) and it.get("type") == "reasoning"
-                                           and not it.get("encrypted_content"))]
+    def remember_rejections(agent: Any, changes: list[Any]) -> None:
+        rejected = {e["id"] for e in changes if isinstance(e, dict) and e.get("type") == "reasoning"
+                    and e.get("action") == "removed" and e.get("reason") == "prefix_mismatch"
+                    and isinstance(e.get("id"), str) and e["id"].strip()}
+        if not rejected:
+            return
+        # Match only the request history, before the new response is appended. A hand-edited or
+        # reused ID must not suppress unrelated encrypted content on a later turn.
+        matches: dict[str, set[str]] = {}
+        for item in agent.items:
+            key, data = item.get("id"), item.get("encrypted_content")
+            if (item.get("type") == "reasoning" and isinstance(key, str) and key in rejected
+                    and isinstance(data, str) and data):
+                matches.setdefault(key, set()).add(hashlib.sha256(data.encode()).hexdigest())
+        for key, hashes in matches.items():
+            if len(hashes) == 1:
+                agent.meta.setdefault("rejected_reasoning", {})[key] = next(iter(hashes))
+
+    @staticmethod
+    def sendable(items: list[dict[str, Any]], rejected: dict[str, str] | None = None) -> list[dict[str, Any]]:
+        """Unverifiable and explicitly rejected reasoning stays in the transcript, not on the wire."""
+        out = []
+        for item in items:
+            if item.get("type") == "reasoning":
+                key, data = item.get("id"), item.get("encrypted_content")
+                if not data:
+                    continue
+                if rejected and isinstance(key, str) and key in rejected and isinstance(data, str):
+                    if hashlib.sha256(data.encode()).hexdigest() == rejected[key]:
+                        continue
+            out.append(item)
+        return out
 
     def body(self, agent: Any, plan: bool) -> dict[str, Any]:
         cfg = agent.cfg
+        outgoing = self.sendable(imagefiles.outgoing(agent, self.name), agent.meta.get("rejected_reasoning"))
         items = [{k: v for k, v in it.items() if k != "id"} if it.get("type") in self.UNSENT_ID and "id" in it else it
-                 for it in self.sendable(imagefiles.outgoing(agent, self.name))]
+                 for it in outgoing]
         effort = cfg.get("reasoning_effort") or "medium"
         body: dict[str, Any] = {
             "model": deployment(cfg["model"], cfg.get("accounts")), "instructions": agent.prompt, "input": items, "tools": agent.tools,
