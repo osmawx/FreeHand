@@ -195,7 +195,7 @@ def base_model(model: Any) -> str:
 
 
 ACTIVE_MAINTENANCE = (
-    "\nAfter completing a task, switching topics, or processing large tool outputs, review your transcript for "
+    "\nWhen switching topics or processing large tool outputs, review your transcript for "
     "obsolete material. Actively remove or summarize tool outputs, intermediate results, and exploration steps "
     "that are no longer needed. Do not wait until the context window is nearly full.\n"
 )
@@ -754,6 +754,7 @@ class Agent:
         self.cfg: dict[str, Any] = dict(DEFAULT_CONFIG)
         self._prompt = ""
         self._editable_context = False
+        self._explicit_turn_limit = False
         self.items: list[dict[str, Any]] = []
         self.transcript_sha: str = ""
         self.saved_len: int = 0             # number of items in the transcript.json we last wrote
@@ -959,6 +960,7 @@ class Agent:
             # Not DEFAULT_CONFIG's OPENAI_API_KEY for a config that names none: key_env() decides, by the address.
             cfg["api_key_env"] = None
         self.cfg = cfg
+        self._explicit_turn_limit = "max_turns" in data
 
     def load_prompt(self) -> None:
         p = self.h / "prompt.md"
@@ -1906,7 +1908,9 @@ class Agent:
         overflow_compacted = False
         while True:
             m = self.meta
-            if m["turn"] - start_turn >= int(self.cfg.get("max_turns") or 10**9):
+            limit = self.cfg.get("max_turns")
+            remaining = int(limit or 10**9) - (m["turn"] - start_turn)
+            if remaining <= 0:
                 return "stopped_max_turns", f"max_turns={self.cfg.get('max_turns')} reached"
             if self.cfg.get("max_cost_usd") and m["cost_usd"] >= float(self.cfg["max_cost_usd"]):
                 return "stopped_max_cost", f"max_cost_usd={self.cfg.get('max_cost_usd')} reached"
@@ -1927,12 +1931,18 @@ class Agent:
                 self.compact_context()
             if self.cfg.get("max_cost_usd") and m["cost_usd"] >= float(self.cfg["max_cost_usd"]):
                 return "stopped_max_cost", f"max_cost_usd={self.cfg.get('max_cost_usd')} reached"
-            if progress is not None:
-                note = progress.note()
-                if note:
-                    self.append_note(note)
-                    self.journal("progress_reminder", count=progress.sent)
-                    self.save_transcript()
+            note = progress.note() if progress is not None else None
+            if note:
+                self.append_note(note)
+                self.journal("progress_reminder", count=progress.sent)
+            show_budget = limit and self._explicit_turn_limit and self.cfg.get("status_line", True)
+            if show_budget:
+                budget = f"[harness] turns left: {remaining} (including this reply)."
+                if remaining == 1:
+                    budget += " Reply without tools now. Report verified results and any unfinished work."
+                self.append_note(budget)
+            if note or show_budget:
+                self.save_transcript()
             self.observe("model_call", turn=m["turn"])
             checkpoint = _compaction.usage_checkpoint(self) if _compaction.settings(self.cfg)["enabled"] else None
             try:

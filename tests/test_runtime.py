@@ -79,6 +79,28 @@ def test_loop_runs_bash_then_finishes_and_carries_reasoning(tmp_path):
     assert m["cost_usd"] == pytest.approx(2 * ((100 * 1e-5 + 900 * 1e-6) + 50 * 5e-5) + 1e-5, rel=0.05)
 
 
+@pytest.mark.parametrize("limit, status_line", [(2, True), (1, True), (None, True), (2, False)])
+def test_turn_budget_includes_the_current_reply_and_resets(tmp_path, limit, status_line):
+    script = [[say("ok")]] if limit == 1 else [[call("bash", 1, command="true")], [say("ok")]]
+    srv = FakeResponses(script * 2)
+    try:
+        h = make_session(tmp_path, srv.url, max_turns=limit, status_line=status_line)
+        agent = load_runtime(h).Agent(h)
+        agent.start()
+        for _ in range(2):
+            assert agent.submit("check it") == ("replied", "ok")
+    finally:
+        srv.close()
+    for i, request in enumerate(srv.requests):
+        notes = [t for t in developer_texts(request["input"]) if "turns left" in t]
+        if limit and status_line:
+            remaining = limit - i % limit
+            assert f"turns left: {remaining}" in notes[-1]
+            assert ("without tools" in notes[-1]) == (remaining == 1)
+        else:
+            assert not notes
+
+
 def test_max_turns_limits_each_headless_run_after_resume(tmp_path):
     srv = FakeResponses([[call("bash", k, command="true")] for k in range(1, 5)] + [[say("done")]])
     try:
@@ -132,6 +154,7 @@ def test_prompt_names_the_real_transcript_path(tmp_path):
     assert (f"To view an image, add it as an input_image part to "
             f"{h / 'transcript.json'}; you will see it on the next turn.") in sent
     assert "Tools: bash, context_compact." in sent and "finish" not in sent
+    assert "Do not repeat passing checks" in sent
     assert "When the task is done, reply without calling a tool" in sent
     assert [t["name"] for t in srv.requests[0]["tools"]] == ["bash", "context_compact"]
     assert "setsid" not in json.dumps(srv.requests[0]["tools"])     # not on macOS; nohup is everywhere
@@ -154,7 +177,7 @@ def test_transcript_profile_tracks_current_model_without_rewriting_prompt(tmp_pa
     first, active, last = [r["instructions"] for r in srv.requests]
     assert first == last == expected_prompt(h)
     assert "Preserve user requirements, decisions, unresolved questions" in active
-    assert "After completing a task, switching topics, or processing large tool outputs" in active
+    assert "When switching topics or processing large tool outputs" in active
     assert "Do not wait until the context window is nearly full." in active
 
 
