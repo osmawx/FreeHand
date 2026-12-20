@@ -201,6 +201,11 @@ ACTIVE_MAINTENANCE = (
 )
 
 
+def validate_time_budget(value: Any) -> None:
+    if value is not None and (type(value) is not int or value <= 0):
+        raise ValueError("soft_time_budget_s must be a positive integer or null")
+
+
 def validate_maintenance(value: Any) -> None:
     if not isinstance(value, dict) or set(value) - {"default", "model_overrides"}:
         raise ValueError("transcript_maintenance must be an object with only default and model_overrides")
@@ -237,6 +242,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "image_max_bytes": 4000000,
     "status_line": True,
     "max_turns": 1000,
+    "soft_time_budget_s": None,
     "max_cost_usd": None,
     "pricing_per_token": None,
     "context_window": None,
@@ -279,6 +285,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "image_max_bytes": "largest image file attached from the person's message (pasted, dropped or named)",
         "status_line": "append a one-line status (turn, context size, tokens, cost, elapsed) after every turn",
         "max_turns": "maximum loop iterations per run or user message; null = unlimited",
+        "soft_time_budget_s": "advisory seconds per run or user message; never stops work; null = no target",
         "max_cost_usd": "the loop stops when the accumulated cost exceeds this; null = unlimited",
         "pricing_per_token": "USD per token used for the cost shown to you: input, cached_input, output and optionally "
                              "cache_write (default: the input rate); null = the built-in price of the model (a gateway "
@@ -1007,6 +1014,7 @@ class Agent:
             if not isinstance(data, dict):
                 raise ValueError("config.json must be a JSON object")
             _compaction.validate(data.get("compaction"))
+            validate_time_budget(data.get("soft_time_budget_s"))
             if "transcript_maintenance" in data:
                 validate_maintenance(data["transcript_maintenance"])
             if "progress_updates" in data and type(data["progress_updates"]) is not bool:
@@ -1980,6 +1988,8 @@ class Agent:
         condition is reached."""
         # Keep session-wide turn numbers while giving each run its own loop budget.
         start_turn = self.meta["turn"]
+        started = time.monotonic()
+        target = self.cfg.get("soft_time_budget_s")
         empty_replies = 0
         progress = _progress.Reminder() if self.cfg.get("progress_updates") is True else None
         overflow_compacted = False
@@ -2012,12 +2022,19 @@ class Agent:
             if note:
                 self.append_note(note)
                 self.journal("progress_reminder", count=progress.sent)
-            show_budget = limit and self._explicit_turn_limit and self.cfg.get("status_line", True)
+            show_turns = limit and self._explicit_turn_limit
+            show_budget = self.cfg.get("status_line", True) and (show_turns or target)
             if show_budget:
-                budget = f"[harness] turns left: {remaining} (including this reply)."
-                if remaining == 1:
-                    budget += " Reply without tools now. Report verified results and any unfinished work."
-                self.append_note(budget)
+                budget = ["[harness]"]
+                if show_turns:
+                    budget.append(f"turns left: {remaining} (including this reply).")
+                if target:
+                    left = target - int(time.monotonic() - started)
+                    delta = f"{left}s left" if left > 0 else f"{-left}s over" if left < 0 else "reached"
+                    budget.append(f"soft time target: {target}s ({delta}).")
+                if show_turns and remaining == 1:
+                    budget.append("Reply without tools now. Report verified results and any unfinished work.")
+                self.append_note(" ".join(budget))
             if note or show_budget:
                 self.save_transcript()
             self.observe("model_call", turn=m["turn"])
@@ -2166,11 +2183,12 @@ class Agent:
                 self.context_est = m["last_context_tokens"] + _compaction.estimate(self.items[response_start:])
             self.load_transcript_if_edited(when="mid-turn")   # edited through bash during this turn: keep the edit
             self.flush_notes()                                 # so transcript.json is exactly what the next call sends
+            status = f"{self.status_line()} | task elapsed: {int(time.monotonic() - started)}s"
             if self.cfg.get("status_line", True):
-                self.append_note(self.status_line())
+                self.append_note(status)
             self.save_transcript()
             self.save_meta()
-            self.log(self.status_line()[10:] + f" | {len(calls)} tool calls | {len(self.items)} items")
+            self.log(status[10:] + f" | {len(calls)} tool calls | {len(self.items)} items")
             # A reply cut off by the output limit is not the model's decision to stop: it gets another call.
             if not calls and resp.get("status") != "incomplete":
                 return ("replied" if interactive else "done"), reply

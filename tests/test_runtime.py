@@ -101,7 +101,9 @@ def test_turn_budget_includes_the_current_reply_and_resets(tmp_path, limit, stat
             assert not notes
 
 
-@pytest.mark.parametrize("target,limit,visible", [(60, None, True), (60, 3, True), (None, None, True), (60, 3, False)])
+@pytest.mark.parametrize("target,limit,visible", [
+    (60, None, True), (60, 3, True), (75, None, True), (None, None, True), (60, 3, False),
+])
 def test_soft_time_budget_is_advisory_and_per_task(tmp_path, target, limit, visible):
     from types import SimpleNamespace
 
@@ -123,6 +125,9 @@ def test_soft_time_budget_is_advisory_and_per_task(tmp_path, target, limit, visi
         agent.post_bash_hook = advance
         assert agent.submit("verify") == ("replied", "ok")
         clock += 3600
+        if target == 75:
+            agent = mod.Agent(h)
+            agent.start()
         assert agent.submit("again") == ("replied", "next")
     finally:
         srv.close()
@@ -137,8 +142,9 @@ def test_soft_time_budget_is_advisory_and_per_task(tmp_path, target, limit, visi
         assert not timers
     if visible and target:
         budgets = [[t for t in texts if "soft time target:" in t][-1] for texts in notes]
-        for line, delta in zip(budgets, ["60s left", "15s over", "90s over", "60s left"]):
-            assert f"soft time target: 60s ({delta})" in line
+        second = "reached" if target == 75 else "15s over"
+        for line, delta in zip(budgets, [f"{target}s left", second, f"{150-target}s over", f"{target}s left"]):
+            assert f"soft time target: {target}s ({delta})" in line
         assert ("Reply without tools" in budgets[2]) == bool(limit)
         assert "Reply without tools" not in budgets[1]
     else:
@@ -664,11 +670,13 @@ def test_image_rejected_by_the_api_is_dropped_instead_of_killing_the_run(tmp_pat
 
 
 # ---- Harbor adapter --------------------------------------------------------------------------------------------------- #
-def test_harbor_adapter_points_at_the_packaged_runtime():
+def test_harbor_adapter_points_at_the_packaged_runtime(tmp_path):
     pytest.importorskip("harbor")
     from freehand.integrations import harbor as adapter
     assert (adapter.RUNTIME / "agent.py").is_file() and adapter.PROMPT.is_file()
     assert adapter.FreehandAgent.name() == "freehand"
+    config = adapter.FreehandAgent(tmp_path, soft_time_budget_s="900")._config()
+    assert config["soft_time_budget_s"] == 900
 
 
 def test_the_context_estimate_after_an_edit_counts_images_not_their_bytes(tmp_path):

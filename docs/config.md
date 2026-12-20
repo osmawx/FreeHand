@@ -34,6 +34,7 @@ replaced by defaults and never written over.
 | `auth` | `auto`, `chatgpt`, `api_key`, `none` | `auto` | `auto` uses the ChatGPT sign-in when there is one, else the key |
 | `request_extra` | an object | none | `openai-chat` only: extra fields for every request |
 | `mid_turn_steering` | `auto`, `true`, `false` | `auto` | send a message typed while the model works into its running response (Responses WebSocket mode); `auto`: the GPT-6 family at `api.openai.com`, in interactive sessions (see [usage](usage.md#steering-a-running-response)) |
+| `soft_time_budget_s` | positive integer or `null` | `null` | advisory time per task, in seconds |
 | `bash_timeout_s` | seconds | `120` | how long a command runs when the model does not say |
 | `cache_keepalive_s` | seconds | `240` | Anthropic cache refresh interval during commands; `0` or `null` disables it |
 | `cache_keepalive_max` | count or `null` | `null` | optional cap on refreshes per command |
@@ -420,6 +421,11 @@ one session only.
 `max_turns` limits agent loop iterations per run or user message, not across the whole session. Headless sessions
 (default `1000`) get a fresh budget on each resume; interactive sessions default to `null` (no cap). Session turn
 numbers and usage totals remain cumulative. `max_cost_usd` still limits the total cost of the session.
+
+With `status_line` enabled, the agent sees elapsed time for the current run or user message separately from
+session time. Set `"soft_time_budget_s": 900` for a 15-minute planning target (Harbor: `--ak soft_time_budget_s=900`).
+The agent sees time remaining or time over target. Reaching the target never cancels a command, blocks tool calls,
+or ends the run. Command timeouts, `max_turns` and `max_cost_usd` still apply independently.
 
 ## Environment variables
 
