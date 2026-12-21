@@ -536,7 +536,7 @@ def test_service_presets_configure_chat_sessions(tmp_path, monkeypatch, capsys):
     from freehand import cli
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     monkeypatch.setattr(sys, "stdin", io.StringIO("ds-secret-key\n"))
-    assert cli.main(["login", "deepseek"]) == 0
+    assert cli.main(["login", "deepseek", "--default"]) == 0
     assert "New sessions use DeepSeek" in capsys.readouterr().out
     cfg = json.loads((session.create(tmp_path, interactive=True) / "config.json").read_text())
     assert cfg["provider"] == "openai-chat" and cfg["api_base"] == "https://api.deepseek.com/v1"
