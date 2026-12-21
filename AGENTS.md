@@ -3,6 +3,23 @@
 Freehand itself loads this file into the first message of a session started here. Other agents that read `AGENTS.md`
 do the same.
 
+## Honey and ECC
+
+At session start run `python3 dev/ecc-sync.py --auto` from the repository root. Read the refreshed Markdown from `.local/workflow-sync/current/honey/skills/<skill>/SKILL.md` or `.local/workflow-sync/current/ecc/skills/<skill>/SKILL.md`. Use the bundled link for any skill missing from the snapshot. The snapshot also contains the selected ECC agents and common rules. Use the instructions relevant to the task. Project permissions, attribution and tool choices take precedence over upstream examples.
+
+Apply [Honey](.agents/skills/honey/SKILL.md) by default. Honor the user's choice of intensity or request to turn Honey off. Keep normal project English in persistent artifacts and follow the project's documentation, safety, and delegation rules. The bundled Markdown supports mode changes within the conversation. Use Honey's persistence hooks only when the corresponding native plugin is installed. Treat optional Honey tools and agents as opt-in. Follow the [commit rules](CONTRIBUTING.md#commits) for commit messages. Review correctness and regressions first. Use [Honey Review](.agents/skills/honey-review/SKILL.md) for a focused pass on unnecessary code and prose.
+
+Use the Everything Claude Code (ECC) [TDD workflow](.agents/skills/tdd-workflow/SKILL.md) for behavior changes and its [verification loop](.agents/skills/verification-loop/SKILL.md) before delivery. These are local Markdown instructions that any agent can follow directly.
+
+Use the bundled [migration workflow](.agents/skills/migration/SKILL.md) for reversible changes to dependencies, configuration, data, schemas, APIs or protocols.
+
+## Subagent delegation
+
+- Delegate independent tasks with distinct questions or file ownership. Pass known entry points directly to avoid duplicate discovery.
+- Start subagents without inherited chat history when the platform supports it. Inherit history only at the user's explicit request. Give each subagent a self-contained brief with the goal, necessary context, known files, and the completion criterion.
+- Bound the search by path or component and state when to stop. Ask for concise findings, file and line references, and checks run.
+- Use lightweight model and reasoning settings for routine work when configurable. Increase reasoning only for tasks that need deeper analysis.
+
 ## Commands
 
 ```bash

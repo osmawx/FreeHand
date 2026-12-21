@@ -52,6 +52,20 @@ AI-assisted pull requests are welcome. Please test the change yourself, describe
 how you verified it, and be ready to follow up on review questions. Run your agent from the repository root so it
 loads [AGENTS.md](AGENTS.md), and disclose AI assistance in the pull request template.
 
+## Fork workflow
+
+For `osmawx/FreeHand`, use a `<type>/<kebab-case>` branch and open a PR into the fork's protected `main`.
+Use squash merges for ordinary changes and a merge commit for Microsoft syncs to retain upstream ancestry.
+
+After installing dependencies, run `bash dev/init.sh --name FreeHand` to enable the hooks. If you already use
+another hooks manager, follow the setup message without replacing it. See [testing](docs/testing.md) for checks.
+
+### Commits
+
+Use English [Conventional Commits](https://www.conventionalcommits.org/) for commits and PR titles,
+for example `fix(cli): handle empty input`. See the [hook settings](dev/hooks/config.json) for limits.
+Keep your configured Git identity.
+
 ## Layout
 
 ```

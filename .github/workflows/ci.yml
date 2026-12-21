@@ -36,12 +36,28 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "22"
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
       - run: uv sync --locked --extra dev --python 3.10
       - run: uv run --no-sync pyflakes src tests .github/scripts
+      - name: Test repository hooks
+        run: bash dev/check.sh --hooks
+      - name: Check fork PR conventions
+        # The fork's sync branch imports Microsoft commits verbatim.
+        if: >-
+          github.event_name == 'pull_request' && github.repository == 'osmawx/FreeHand' &&
+          !(github.event.pull_request.head.repo.full_name == github.repository &&
+            github.head_ref == 'chore/sync-microsoft-freehand')
+        env:
+          MR_SOURCE_BRANCH: ${{ github.head_ref }}
+          MR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          MR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          MR_TITLE: ${{ github.event.pull_request.title }}
+        run: python3 dev/check-mr-rules.py
       - name: Check JS syntax
         run: for file in desktop/*.js src/freehand/web/*.js; do node --check "$file"; done
       - name: Validate workflow syntax and expressions
@@ -65,7 +81,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: >-
+          ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["ubuntu-latest","macos-latest"]') }}
         python: ["3.10", "3.14"]
     runs-on: ${{ matrix.os }}
     steps:
@@ -96,7 +113,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: >-
+          ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["ubuntu-latest","macos-latest"]') }}
         shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5

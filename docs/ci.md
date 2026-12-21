@@ -18,6 +18,9 @@ quick checks ──┴─► core + browser + runtime/install/dependencies ─�
 | Runtime / install / dependencies | Python 3.9 imports, installer smoke test, desktop dependency audit/contracts |
 | CI result | Always runs; verifies that every applicable job succeeded and writes a readable summary |
 
+Pull requests run the Core and Browser matrices on Linux only. Pushes to `main` and release CI
+retain both Linux and macOS.
+
 Core and browser are disjoint test sets. The default `pytest -q` still runs their union. CI does not retry failed
 tests automatically, turn errors into warnings, or accept a missing browser. JUnit results and the 20 slowest test
 phases are recorded; a test stalled for two minutes dumps thread stacks. Browser failures also retain screenshots
