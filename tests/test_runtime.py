@@ -226,6 +226,10 @@ def test_transcript_profile_tracks_current_model_without_rewriting_prompt(tmp_pa
         srv.close()
     first, active, last = [r["instructions"] for r in srv.requests]
     assert first == last == expected_prompt(h)
+    for prompt in (first, active):
+        instructions = " ".join(prompt.split())
+        assert "Verify that the original problem is resolved under default usage" in instructions
+        assert "make consequential assumptions explicit" in instructions
     assert "Preserve user requirements, decisions, unresolved questions" in active
     assert "When switching topics or processing large tool outputs" in active
     assert "Do not wait until the context window is nearly full." in active

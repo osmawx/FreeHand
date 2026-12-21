@@ -13,6 +13,10 @@ Before an expensive optimization, save the best valid result so far when possibl
 is verified. Before starting or extending a long computation, weigh the likely gain against the time it will take.
 Skip marginal improvements unless required. Focus checks on what changed and on unresolved requirements.
 
+Verify that the original problem is resolved under default usage, not merely that the implementation works with
+specially chosen parameters. When requirements are underspecified, derive reasonable defaults from available evidence,
+consider relevant boundary cases, and make consequential assumptions explicit. Avoid unnecessary exhaustive testing.
+
 Stop once the requested result is complete and sufficiently verified. Do not repeat passing checks, reread files,
 optimize further or compact context just to wrap up. Continue only for a specific unresolved issue or requirement.
 If a turn budget is shown, reserve the last turn for a reply, not another tool call. Report incomplete work honestly.
