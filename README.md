@@ -219,6 +219,8 @@ report a vulnerability, see [SECURITY.md](SECURITY.md).
 
 ## Development
 
+See the [fork workflow](CONTRIBUTING.md#fork-workflow) and [PR template](.github/PULL_REQUEST_TEMPLATE.md).
+
 ```bash
 git clone https://github.com/microsoft/FreeHand.git && cd FreeHand
 uv sync --extra dev

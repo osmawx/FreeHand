@@ -1,25 +1,31 @@
-## Linked issue
+## Summary
 
-<!-- Fixes #<number>, or note briefly why this small fix does not need a prior issue. -->
+<!-- Describe the problem and the observable change for users or developers. -->
 
-## What changed (Before / After)
+**Related issue** — <!-- Closes #123, external issue link, or N/A. -->
+**Change type** — <!-- Fix, feature, refactor, performance, tests, documentation or infrastructure. -->
+**Area** — <!-- Affected component, API, CLI command or build step. -->
 
-<!-- Describe in a few short sentences of your own words:
-- Before: what happens today?
-- After: what changes for the user? -->
+## Compatibility
 
-## Visual proof (UI / TUI / Web / Desktop / export changes)
+<!-- Describe breaking changes, who is affected and any migration steps. -->
 
-<!-- Attach a before/after screenshot, terminal snippet, or short recording. Write "N/A" for backend-only changes. -->
+## Verification
 
-## How you verified it
+<!-- List commands and results. Describe manual checks and identify anything you could not verify. -->
 
-<!-- Tests you added or ran, plus any manual verification you performed. -->
+- [ ] I checked the target branch and reviewed the diff.
+- [ ] I verified the changed behavior and added or identified regression coverage where relevant.
+- [ ] I updated the documentation for changes to public interfaces or workflows.
 
-## AI disclosure & checklist
+## AI disclosure & FreeHand checklist
 
 - [ ] AI disclosure: <!-- write "No AI used" or "AI-assisted (personally tested and verified)" -->
 - [ ] `uv run pyflakes src tests .github/scripts` prints nothing and relevant tests pass locally (full suite runs in CI)
 - [ ] Left `CHANGELOG.md` untouched (maintainers update it at release time)
 - [ ] No change to what the model sees (prompt, tool descriptions, status line, notes), or benchmark evidence attached
 - [ ] `src/freehand/runtime/` still uses only the standard library and imports on Python 3.9
+
+## Limitations and follow-up
+
+<!-- Add screenshots, measurements or links to follow-up issues where useful. Remove unused prompts. -->
